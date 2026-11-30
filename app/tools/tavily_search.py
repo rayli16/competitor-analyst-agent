@@ -2,6 +2,7 @@ import logging
 import os
 import threading
 from collections.abc import Callable
+from typing import Literal
 
 from anthropic.types import ToolParam
 from dotenv import load_dotenv
@@ -17,6 +18,13 @@ logger = logging.getLogger(__name__)
 # rate limited (429), bad key (401). Anything else — timeout, bad request —
 # would fail identically on every key, so it's raised without trying them.
 KEY_SWITCHING_ERRORS = (ForbiddenError, UsageLimitExceededError, InvalidAPIKeyError)
+
+# How far back a news search looks. These exporters post a few items a year
+# (trade shows, distributor visits, overseas projects), so on a probe of four
+# competitors a month would have returned almost nothing.
+NEWS_TIME_RANGE = "year"
+
+Topic = Literal["general", "news"]
 
 
 def get_tavily_api_keys() -> list[str]:
@@ -45,7 +53,9 @@ class TavilySearchClient:
         self._active = 0
         self._lock = threading.Lock()
 
-    def search(self, query: str, max_results: int = 5) -> list[dict[str, str]]:
+    def search(self, query: str, max_results: int = 5, topic: Topic = "general") -> list[dict[str, str]]:
+        # News results carry a published_date; general results almost never do.
+        extra = {"topic": "news", "time_range": NEWS_TIME_RANGE} if topic == "news" else {}
         with self._lock:
             start = self._active
         # Starts from the last working key and wraps around, so a key that was
@@ -55,7 +65,9 @@ class TavilySearchClient:
         last_error: Exception | None = None
         for index in order:
             try:
-                response = self._clients[index].search(query, search_depth="advanced", max_results=max_results)
+                response = self._clients[index].search(
+                    query, search_depth="advanced", max_results=max_results, **extra
+                )
             except KEY_SWITCHING_ERRORS as e:
                 # Key position only, never the key itself.
                 logger.warning("Tavily key #%d of %d rejected (%s)", index + 1, len(self._clients), type(e).__name__)
@@ -65,14 +77,18 @@ class TavilySearchClient:
                 with self._lock:
                     self._active = index
                 logger.warning("Tavily switched to key #%d of %d", index + 1, len(self._clients))
-            # Trim to what the agent actually needs; drop score/raw_content/id.
-            return [
-                {"title": r["title"], "url": r["url"], "content": r["content"]}
-                for r in response["results"]
-            ]
+            return [_trim(r) for r in response["results"]]
         # Every key failed the same recoverable way — surface the real error
         # type so callers' existing handling (is_error / skip) still applies.
         raise last_error
+
+
+def _trim(result: dict) -> dict[str, str]:
+    # Keep what the agent needs; drop score/raw_content/id.
+    trimmed = {"title": result["title"], "url": result["url"], "content": result["content"]}
+    if result.get("published_date"):
+        trimmed["published_date"] = result["published_date"]
+    return trimmed
 
 
 class SearchInput(BaseModel):
@@ -85,10 +101,22 @@ SEARCH_TOOL: ToolParam = {
     "name": "search",
     "description": (
         "Search the web for current, real information about a competitor — "
-        "products, pricing, market position, recent news. Use this before "
+        "products, pricing, market position. Use this before "
         "writing the analysis rather than relying on prior knowledge, since "
         "competitor information changes and prior knowledge may be outdated "
         "or incomplete."
+    ),
+    "input_schema": SearchInput.model_json_schema(),
+}
+
+
+SEARCH_NEWS_TOOL: ToolParam = {
+    "name": "search_news",
+    "description": (
+        "Search news from the past year about a competitor: trade shows, new "
+        "distributors or markets, product launches, partnerships. Results carry "
+        "a publication date. Query with the company's name; for smaller "
+        "companies most results are their own news posts."
     ),
     "input_schema": SearchInput.model_json_schema(),
 }

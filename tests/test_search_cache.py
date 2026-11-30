@@ -10,7 +10,7 @@ class CountingSearch:
     def __init__(self, fail_on=()):
         self.calls, self.fail_on = [], set(fail_on)
 
-    def search(self, query, max_results=5):
+    def search(self, query, max_results=5, topic="general"):
         self.calls.append((query, max_results))
         if query in self.fail_on:
             raise RuntimeError("quota")

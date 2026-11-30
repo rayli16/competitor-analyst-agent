@@ -36,7 +36,7 @@ class FakeSearch:
     def __init__(self, fail=lambda query: False) -> None:
         self.fail = fail
 
-    def search(self, query, max_results=5):
+    def search(self, query, max_results=5, topic="general"):
         if self.fail(query):
             raise ForbiddenError("plan usage limit")
         # One distinct site per query, derived from the query itself so it's
@@ -272,7 +272,7 @@ def test_search_issued_with_finish_still_runs_and_feeds_the_report(search):
     searched = []
 
     class RecordingSearch(FakeSearch):
-        def search(self, query, max_results=5):
+        def search(self, query, max_results=5, topic="general"):
             searched.append(query)
             return super().search(query, max_results)
 
@@ -287,7 +287,7 @@ def test_searches_beyond_the_per_turn_cap_are_not_run(search):
     searched = []
 
     class RecordingSearch(FakeSearch):
-        def search(self, query, max_results=5):
+        def search(self, query, max_results=5, topic="general"):
             searched.append(query)
             return super().search(query, max_results)
 

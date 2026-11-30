@@ -16,9 +16,11 @@ import threading
 from pathlib import Path
 from typing import Protocol
 
+from app.tools.tavily_search import Topic
+
 
 class SearchClient(Protocol):
-    def search(self, query: str, max_results: int = 5) -> list[dict[str, str]]: ...
+    def search(self, query: str, max_results: int = 5, topic: Topic = "general") -> list[dict[str, str]]: ...
 
 
 class CachedSearchClient:
@@ -33,13 +35,15 @@ class CachedSearchClient:
         self.misses = 0
 
     @staticmethod
-    def _key(query: str, max_results: int) -> str:
-        # max_results is part of the key: the same query asked for 3 results
-        # must not be answered with a stored list of 5, or the reverse.
-        return json.dumps([query, max_results], ensure_ascii=False)
+    def _key(query: str, max_results: int, topic: Topic) -> str:
+        # max_results and topic are part of the key: the same query asked for
+        # 3 results, or as a news search, gets different results. General
+        # searches keep the original two-part key so existing caches still hit.
+        parts = [query, max_results] if topic == "general" else [query, max_results, topic]
+        return json.dumps(parts, ensure_ascii=False)
 
-    def search(self, query: str, max_results: int = 5) -> list[dict[str, str]]:
-        key = self._key(query, max_results)
+    def search(self, query: str, max_results: int = 5, topic: Topic = "general") -> list[dict[str, str]]:
+        key = self._key(query, max_results, topic)
         with self._lock:
             cached = self._entries.get(key)
             if cached is not None:
@@ -48,7 +52,7 @@ class CachedSearchClient:
         # Outside the lock, so concurrent misses search in parallel. A failed
         # search raises before anything is stored: caching a quota error would
         # replay that failure on every later run.
-        results = self._inner.search(query, max_results=max_results)
+        results = self._inner.search(query, max_results=max_results, topic=topic)
         with self._lock:
             self._entries[key] = results
             self.misses += 1
