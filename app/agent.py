@@ -4,15 +4,17 @@ from langfuse import get_client
 from app.diagnostics import ResponseWarning, SearchTally, make_warning, model_fallback, partial_search_failure
 from app.discovery import map_in_context
 from app.llm import LLMClient, track_fallbacks
-from app.models import AnalysisReport, AnalysisRequest
+from app.models import AnalysisReport, AnalysisRequest, NewsItem
 from app.prompts import (
     RESEARCH_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
     build_synthesis_message,
     build_user_message,
+    extract_dated_urls,
     extract_source_urls,
+    format_result,
 )
-from app.tools.tavily_search import SEARCH_TOOL, SearchInput, TavilySearchClient
+from app.tools.tavily_search import SEARCH_NEWS_TOOL, SEARCH_TOOL, SearchInput, TavilySearchClient
 
 MAX_ITERATIONS = 5  # safety cap, not tuned — revisit once Langfuse shows real iteration counts
 
@@ -46,8 +48,9 @@ def dispatch(block: ToolUseBlock, tally: SearchTally) -> ToolResultBlockParam:
     ) as tool_span:
         try:
             search_input = SearchInput.model_validate(block.input)
-            results = tavily_client.search(search_input.query)
-            content = "\n\n".join(f"{r['title']} ({r['url']})\n{r['content']}" for r in results)
+            topic = "news" if block.name == SEARCH_NEWS_TOOL["name"] else "general"
+            results = tavily_client.search(search_input.query, topic=topic)
+            content = "\n\n".join(format_result(r) for r in results)
         except Exception as e:
             # Malformed input and Tavily-side failures both become a normal
             # tool_result the model can see and react to, not a crash. This
@@ -99,7 +102,7 @@ def _run_agentic_analysis(llm_client: LLMClient, request: AnalysisRequest) -> An
         finished_by: str | None = None
         for _ in range(MAX_ITERATIONS):
             response = llm_client.complete_with_tools(
-                RESEARCH_SYSTEM_PROMPT, messages, tools=[SEARCH_TOOL, FINISH_TOOL]
+                RESEARCH_SYSTEM_PROMPT, messages, tools=[SEARCH_TOOL, SEARCH_NEWS_TOOL, FINISH_TOOL]
             )
             messages.append({"role": "assistant", "content": response.content})
             tool_uses = [block for block in response.content if isinstance(block, ToolUseBlock)]
@@ -173,4 +176,11 @@ def _run_agentic_analysis(llm_client: LLMClient, request: AnalysisRequest) -> An
     # build_synthesis_message.
     synthesis_message, response_type = build_synthesis_message(user_message, findings)
     report = llm_client.complete_structured(SYSTEM_PROMPT, synthesis_message, response_type)
-    return AnalysisReport(**report.model_dump(), warnings=warnings)
+    # The schema only allowed dated URLs here, so every one has a date.
+    dates = extract_dated_urls(findings)
+    news = [
+        NewsItem(event=item.event, source_url=item.source_url, published_date=dates[item.source_url])
+        for item in getattr(report, "recent_news", [])
+    ]
+    news.sort(key=lambda item: item.published_date, reverse=True)
+    return AnalysisReport(**report.model_dump(exclude={"recent_news"}), recent_news=news, warnings=warnings)

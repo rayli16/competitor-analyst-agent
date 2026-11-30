@@ -9,7 +9,7 @@ Built for a B2B optical-equipment exporter, where competitor research was a manu
 The service has two endpoints:
 
 1. **`/discover`** -- given a description of your products, finds and scores candidate competitors.
-2. **`/analyze`** -- given one competitor, researches it and writes a sourced report on products, pricing, and markets.
+2. **`/analyze`** -- given one competitor, researches it and writes a sourced report on products, pricing, markets, and dated news from the past year.
 
 They are separate so that scoring, which is cheap, can screen candidates before a deep-dive, which is not.
 
@@ -22,7 +22,7 @@ They are separate so that scoring, which is cheap, can screen candidates before 
 
 A run typically returns 15 to 18 companies.
 
-`/analyze` runs a research loop of up to 5 rounds. The model chooses its own searches and stops when it has enough, then writes the report.
+`/analyze` runs a research loop of up to 5 rounds. The model chooses its own web and news searches and stops when it has enough, then writes the report.
 
 ## Installation
 
@@ -158,7 +158,7 @@ Search is billed separately by Tavily; a `/discover` run makes about 65 searches
 
 ## Design principles
 
-- **Sources are constrained by schema.** Each run turns the URLs it retrieved into an enum in the output schema, so an unretrieved URL fails validation. This applies to every step that outputs a URL. It guarantees a cited source exists, not that it supports the claim.
+- **Sources are constrained by schema.** Each run turns the URLs it retrieved into an enum in the output schema, so an unretrieved URL fails validation. This applies to every step that outputs a URL. It guarantees a cited source exists, not that it supports the claim. News items can cite only results that came with a publication date, and code, not the model, copies that date into the report.
 - **The model rates, code decides.** The model scores each company, since judging product similarity needs language understanding. A fixed rule (`product×0.5 + export×0.3 + info×0.2`, excluding companies with almost no public information) makes the recommendation. Both are returned, and `agrees` marks where they differ.
 - **Search where the companies are.** English queries mostly return B2B marketplaces and supplier lists. Chinese queries reach manufacturers' own sites and found more new companies per search on real runs.
 - **Keep features that measure well.** A second search round for similar companies was built, measured, and removed after it found no companies the first round had missed.
@@ -182,7 +182,8 @@ Search is billed separately by Tavily; a `/discover` run makes about 65 searches
 
 ## Roadmap
 
-- Add dated recent news to `/analyze` reports, from a news search limited to recent days.
+- Make `/discover` industry-agnostic: search queries built by code from user keywords and target market, with the current optical-equipment setup kept as a preset.
+- Let users supply known competitors, stored and used to measure recall for their industry (kept out of the search inputs).
 - Merge companies that appear under both a Chinese and an English name.
 - Store past runs so repeat checks report only changes.
 
